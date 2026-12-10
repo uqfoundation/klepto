@@ -73,8 +73,44 @@ def test_keygen():
     assert add.call() == 205.55211
 
 
+def test_negative_zero():
+    import math
+    from klepto import lru_cache
+    from klepto.keymaps import stringmap
+
+    for dec in (deep_round, simple_round, shallow_round):
+        @dec(tol=0)
+        def ident(x):
+            return x
+
+        res = ident(-0.1)
+        assert res == 0.0
+        assert math.copysign(1.0, res) == 1.0
+
+    @deep_round(tol=1)
+    def deep_ident(x, **kw):
+        return x, kw
+
+    res_list, res_kw = deep_ident([-0.01, {'a': -0.04}], k=-0.02)
+    assert math.copysign(1.0, res_list[0]) == 1.0
+    assert math.copysign(1.0, res_list[1]['a']) == 1.0
+    assert math.copysign(1.0, res_kw['k']) == 1.0
+
+    calls = []
+
+    @lru_cache(tol=0, keymap=stringmap())
+    def compute(x):
+        calls.append(x)
+        return x + 1.0
+
+    assert compute(0.1) == 1.1
+    assert compute(-0.1) == 1.1
+    assert len(calls) == 1
+
+
 if __name__ == '__main__':
     test_deep_round()
     test_simple_round()
     test_shallow_round()
     test_keygen()
+    test_negative_zero()

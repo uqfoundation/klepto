@@ -13,6 +13,11 @@ __all__ = ['deep_round', 'shallow_round', 'simple_round']
 #FIXME: these seem *slow*... and a bit convoluted.  Maybe rewrite as classes?
 unicode = str #PYTHON3
 
+def _round(value, tol):
+  """round a float to tol digits, normalizing -0.0 to 0.0"""
+  res = round(value, tol)
+  return res + 0.0 if isinstance(res, float) else res
+
 def deep_round_factory(tol):
   """helper function for deep_round (a factory for deep_round functions)"""
   from klepto.tools import isiterable
@@ -21,14 +26,14 @@ def deep_round_factory(tol):
     _args = list(args)
     _kwds = kwds.copy()
     for i,j in enumerate(args):
-      if isinstance(j, float): _args[i] = round(j, tol) # don't round int
+      if isinstance(j, float): _args[i] = _round(j, tol) # don't round int
       elif isinstance(j, (str, unicode, type(BaseException()))): continue
       elif isinstance(j, dict): _args[i] = deep_round(**j)[1]
       elif isiterable(j): #XXX: fails on the above, so don't iterate them
         jtype = type(j)
         _args[i] = jtype(deep_round(*j)[0])
     for i,j in kwds.items():
-      if isinstance(j, float): _kwds[i] = round(j, tol)
+      if isinstance(j, float): _kwds[i] = _round(j, tol)
       elif isinstance(j, (str, unicode, type(BaseException()))): continue
       elif isinstance(j, dict): _kwds[i] = deep_round(**j)[1]
       elif isiterable(j): #XXX: fails on the above, so don't iterate them
@@ -93,9 +98,9 @@ def simple_round_factory(tol):
     _args = list(args)
     _kwds = kwds.copy()
     for i,j in enumerate(args):
-      if isinstance(j, float): _args[i] = round(j, tol) # don't round int
+      if isinstance(j, float): _args[i] = _round(j, tol) # don't round int
     for i,j in kwds.items():
-      if isinstance(j, float): _kwds[i] = round(j, tol)
+      if isinstance(j, float): _kwds[i] = _round(j, tol)
     return argstype(_args), _kwds
   return simple_round
 
@@ -145,13 +150,13 @@ class simple_round(object): #NOTE: only rounds floats, nothing else
 def shallow_round_factory(tol):
   """helper function for shallow_round (a factory for shallow_round functions)"""
   def around(iterable, tol):
-    if isinstance(iterable, float): return round(iterable, tol)
+    if isinstance(iterable, float): return _round(iterable, tol)
     from klepto.tools import isiterable
     if not isiterable(iterable): return iterable
     itype = type(iterable)
     _iterable = list(iterable)
     for i,j in enumerate(iterable):
-      if isinstance(j, float): _iterable[i] = round(j, tol)
+      if isinstance(j, float): _iterable[i] = _round(j, tol)
     return itype(_iterable)
   def shallow_round(*args, **kwds):
     argstype = type(args) 
