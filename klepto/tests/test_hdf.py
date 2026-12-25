@@ -52,6 +52,25 @@ from klepto.archives import *
 from klepto.keymaps import keymap, hashmap, stringmap, picklemap
 from klepto.keymaps import SENTINEL, NOSENTINEL
 
+def test_hdf_iteration():
+    from tempfile import TemporaryDirectory
+    from os.path import join
+
+    with TemporaryDirectory() as root:
+        for meta in (False, True):
+            name = join(root, 'attrs.h5' if meta else 'data.h5')
+            data = {'a': 1, 'b/c': 2, (3, 4): 5}
+            cache = hdf_archive(name, data, meta=meta)
+            cache.dump()
+            archive = hdf_archive(name, cached=False, meta=meta)
+            keys = archive.keys()
+            assert set(keys) == set(data)
+            assert dict(archive.items()) == data
+            assert sorted(archive.values()) == [1, 2, 5]
+            archive['d'] = 6
+            assert 'd' in list(keys)
+
+
 def test_combinations():
     seed(1234) # random seed
 
@@ -109,6 +128,7 @@ def test_combinations():
 if __name__ == '__main__':
     try:
         import h5py
+        test_hdf_iteration()
         test_combinations()
     except ImportError:
         print("to test hdf, install h5py")

@@ -1965,7 +1965,18 @@ if hdf:
           return has_key
       __contains__.__doc__ = dict.__contains__.__doc__
       def __iter__(self):
-          return iter(self.keys())
+          with hdf.File(self.__state__['id'], 'r') as f:
+              if self.__state__['meta']:
+                  names = list(f.attrs)
+              else:
+                  # A slash in a serialized key creates intermediate groups.
+                  names = []
+                  def collect(name, obj):
+                      if isinstance(obj, hdf.Dataset):
+                          names.append(name)
+                  f.visititems(collect)
+          return (self._loadkey(k.encode() if isinstance(k, str) else k)
+                  for k in names)
       __iter__.__doc__ = dict.__iter__.__doc__
       def items(self):
           return ItemsView(self) #XXX: show items not dict
