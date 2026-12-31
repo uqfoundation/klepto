@@ -9,6 +9,7 @@
 custom caching dict, which archives results to memory, file, or database
 """
 import os
+import importlib
 import sys
 import shutil
 from random import random
@@ -622,6 +623,7 @@ class dir_archive(archive):
             if _arg: string += "; sys.modules.pop('%s%s', None)" % (base, _arg)
             try:
                 sys.path.insert(0, root)
+                importlib.invalidate_caches() # directories are renamed
                 exec(string, globals()) #FIXME: unsafe, potential name conflict
                 memo = globals().get(name)# None) #XXX: error if not found?
                 globals().pop(name, None)
