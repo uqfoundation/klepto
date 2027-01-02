@@ -9,6 +9,7 @@
 custom caching dict, which archives results to memory, file, or database
 """
 import os
+import importlib
 import sys
 import shutil
 from random import random
@@ -511,7 +512,9 @@ class dir_archive(archive):
         try: ispickle = key.startswith(PROTO) and key.endswith(STOP)
         except Exception: ispickle = False #FIXME: protocol 0,1 don't startwith(PROTO)
         key = hash(key, 'md5') if ispickle else str(key) #XXX: always hash?
-        return key.replace('-','_')
+        name = key.replace('-','_') # '-' is not valid in a module name
+        # add a hash, so that 'a-b' and 'a_b' don't share a directory
+        return name if name == key else name+'_'+hash(key, 'md5')
        ##XXX: below probably fails on windows, and could be huge... use 'md5'
        #return repr(key)[1:-1] if ispickle else str(key) # or repr?
 
@@ -523,10 +526,39 @@ class dir_archive(archive):
         except OSError: # then directory already exists
             return self._getdir(key)
 
-    def _getdir(self, key):
+    def _getdir(self, key, input=False):
         "get results directory name corresponding to given key"
-        key = self._fname(key)
-        return os.path.join(self.__state__['id'], PREFIX+key)
+        name = self._fname(key)
+        path = os.path.join(self.__state__['id'], PREFIX+name)
+        # older versions stored a key with '-' in the directory for '_'
+        old = str(key).replace('-','_')
+        if name.startswith(old+'_'):
+            if not os.path.exists(path) and self._holds(old) == str(key):
+                return os.path.join(self.__state__['id'], PREFIX+old)
+        elif not input and self._holds(name):
+            # the directory belongs to another key, so 'key' has none
+            return os.path.join(self.__state__['id'], TEMP+name)
+        return path
+
+    def _holds(self, name):
+        "get the key with '-' that an older version stored in directory 'name'"
+        root = os.path.join(self.__state__['id'], PREFIX+name)
+        if not self._hasinput(root): return None
+        try: key = self._lookup(name, input=True)
+        except KeyError: return None
+        if type(self.__state__['protocol']) is str: # json: tuple -> list
+            totuple = lambda x: tuple(map(totuple, x)) if type(x) is list else x
+            key = totuple(key)
+        key = str(key)
+        return key if '-' in key and key.replace('-','_') == name else None
+
+    def _unshare(self, key):
+        "move another key's directory (from an older version) out of the way"
+        name = self._fname(key)
+        other = self._holds(name)
+        if other is not None:
+            os.renames(os.path.join(self.__state__['id'], PREFIX+name),
+                       os.path.join(self.__state__['id'], PREFIX+self._fname(other)))
 
     def _rmdir(self, key):
         "remove results subdirectory corresponding to given key"
@@ -562,7 +594,7 @@ class dir_archive(archive):
         return key
     def _lookup(self, key, input=False):
         "get input or output from subdirectory name"
-        _dir = self._getdir(key)
+        _dir = self._getdir(key, input)
         if self.__state__['serialized']:
             _file = self._args if input else self._file
             _file = os.path.join(_dir, _file)
@@ -588,8 +620,10 @@ class dir_archive(archive):
             name = tempfile.mktemp(prefix="_____", dir="").replace("-","_")
             _arg = ".__args__" if input else ""
             string = "from %s%s import memo as %s; sys.modules.pop('%s')" % (base, _arg, name, base)
+            if _arg: string += "; sys.modules.pop('%s%s', None)" % (base, _arg)
             try:
                 sys.path.insert(0, root)
+                importlib.invalidate_caches() # directories are renamed
                 exec(string, globals()) #FIXME: unsafe, potential name conflict
                 memo = globals().get(name)# None) #XXX: error if not found?
                 globals().pop(name, None)
@@ -646,6 +680,7 @@ class dir_archive(archive):
             "failed to populate directory for '%s'" % str(key)
         # move the results to the proper place
         try: #XXX: possible permissions issues here
+            self._unshare(key)
             self._rmdir(key) #XXX: 'key' must be a suitable dir name
             os.renames(self._getdir(_key), self._getdir(key))
 #       except TypeError: #XXX: catch key that isn't converted to safe filename
@@ -2202,16 +2237,13 @@ if hdf:
       update.__doc__ = dict.update.__doc__
       def __len__(self):
           return len(self._lsdir())
+      # same naming as dir_archive, except when serialized=False, which can't
+      # store str keys, so old directories couldn't be identified
       def _fname(self, key):
-          "generate suitable filename for a given key"
-          # special handling for pickles; enable non-strings (however 1=='1')
-          try: ispickle = key.startswith(PROTO) and key.endswith(STOP)
-          except Exception: ispickle = False #FIXME: protocol 0,1 don't startwith(PROTO)
-          key = hash(key, 'md5') if ispickle else str(key) #XXX: always hash?
-          return key.replace('-','_')
-          #XXX: special handling in ispickle for protocol=json?
-         ##XXX: below probably fails on windows, and could be huge... use 'md5'
-         #return repr(key)[1:-1] if ispickle else str(key) # or repr?
+          name = dir_archive._fname(self, key)
+          old = str(key).replace('-','_')
+          keep = not self.__state__['serialized'] and name.startswith(old+'_')
+          return old if keep else name
       def _mkdir(self, key):
           "create results subdirectory corresponding to given key"
           key = self._fname(key)
@@ -2219,10 +2251,11 @@ if hdf:
               return mkdir(PREFIX+key, root=self.__state__['id'], mode=self.__state__['permissions'])
           except OSError: # then directory already exists
               return self._getdir(key)
-      def _getdir(self, key):
-          "get results directory name corresponding to given key"
-          key = self._fname(key)
-          return os.path.join(self.__state__['id'], PREFIX+key)
+      _getdir = dir_archive._getdir
+      def _holds(self, name):
+          if not self.__state__['serialized']: return None
+          return dir_archive._holds(self, name)
+      _unshare = dir_archive._unshare
       def _rmdir(self, key):
           "remove results subdirectory corresponding to given key"
           rmtree(self._getdir(key), self=True, ignore_errors=True)
@@ -2259,7 +2292,7 @@ if hdf:
       #NOTE: all below methods are similar, and could be merged to dir_archive
       def _lookup(self, key, input=False):
           "get input or output from subdirectory name"
-          _dir = self._getdir(key)
+          _dir = self._getdir(key, input)
           _file = self._args if input else self._file
           _file = os.path.join(_dir, _file)
           try:
@@ -2300,6 +2333,7 @@ if hdf:
               "failed to populate directory for '%s'" % str(key)
           # move the results to the proper place
           try: #XXX: possible permissions issues here
+              self._unshare(key)
               self._rmdir(key) #XXX: 'key' must be a suitable dir name
               os.renames(self._getdir(_key), self._getdir(key))
 #         except TypeError: #XXX: catch key that isn't converted to safe filename
